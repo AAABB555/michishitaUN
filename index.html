@@ -101,6 +101,7 @@
       display: flex;
       flex-direction: column;
       gap: 16px;
+      position: relative;
     }
     .panel {
       display: flex;
@@ -200,9 +201,9 @@
       background: #e11d48;
       color: #ffffff;
       width: auto;
-      padding: 0 16px;
+      padding: 0 14px;
       height: 36px;
-      font-size: 13px;
+      font-size: 12.5px;
       border-radius: 18px;
     }
     .btn-uno.active-uno {
@@ -272,6 +273,11 @@
       font-weight: 800;
       text-align: center;
       line-height: 1.5;
+    }
+    .status-box.my-turn-bar {
+      background: #e0f2fe;
+      border: 2px solid #0284c7;
+      color: #0284c7;
     }
     .players-strip {
       display: flex;
@@ -348,11 +354,33 @@
       font-weight: 900;
       box-shadow: 0 5px 12px rgba(15, 23, 42, 0.14);
       cursor: pointer;
-      transition: transform 0.14s ease;
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
       flex-shrink: 0;
+      position: relative;
     }
     .card.playable:hover {
-      transform: translateY(-7px);
+      transform: translateY(-5px);
+    }
+    .card.selected-card {
+      transform: translateY(-14px) !important;
+      box-shadow: 0 10px 20px rgba(2, 132, 199, 0.45);
+      outline: 3px solid #0284c7;
+    }
+    .card-order-badge {
+      position: absolute;
+      top: -8px;
+      right: -8px;
+      background: #0284c7;
+      color: #ffffff;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      font-size: 11px;
+      font-weight: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 2px solid #ffffff;
     }
     .card.red { background: #ef4444; color: #ffffff; }
     .card.blue { background: #0284c7; color: #ffffff; }
@@ -385,14 +413,15 @@
     }
     .hand-actions {
       display: flex;
-      gap: 8px;
+      gap: 6px;
       align-items: center;
+      flex-wrap: wrap;
     }
     .btn-small {
       height: 36px;
-      padding: 0 14px;
+      padding: 0 13px;
       border-radius: 18px;
-      font-size: 12.5px;
+      font-size: 12px;
       font-weight: 800;
       border: none;
       cursor: pointer;
@@ -401,8 +430,8 @@
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
-      min-height: 114px;
-      padding: 10px;
+      min-height: 124px;
+      padding: 18px 10px 10px;
       background: #f8fafc;
       border: 1px solid #e2e8f0;
       border-radius: 12px;
@@ -441,9 +470,51 @@
       cursor: pointer;
       color: #ffffff;
     }
+
+    /* 画面ど真ん中「あなたの番です！」強調オーバーレイ */
+    #turnSplash {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 1500;
+      pointer-events: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(15, 23, 42, 0.18);
+    }
+    #turnSplash.show {
+      display: flex;
+      animation: splashFade 1.5s ease-out forwards;
+    }
+    .turn-splash-box {
+      background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+      color: #ffffff;
+      border: 4px solid #ffffff;
+      padding: 20px 34px;
+      border-radius: 22px;
+      font-size: 24px;
+      font-weight: 900;
+      letter-spacing: 0.5px;
+      box-shadow: 0 16px 40px rgba(2, 132, 199, 0.45);
+      animation: splashPop 0.35s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    }
+    @keyframes splashPop {
+      0% { transform: scale(0.6); opacity: 0; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    @keyframes splashFade {
+      0% { opacity: 1; }
+      75% { opacity: 1; }
+      100% { opacity: 0; }
+    }
   </style>
 </head>
 <body>
+  <!-- 画面ど真ん中の自分の番通知 -->
+  <div id="turnSplash">
+    <div class="turn-splash-box">あなたの番です！</div>
+  </div>
+
   <header>
     <div class="header-logo">
       <span class="logo-badge">UNO</span>
@@ -509,10 +580,15 @@
       <div class="hand-header">
         <span class="hand-title" id="myHandTitle">自分の手札（0枚）</span>
         <div class="hand-actions">
+          <button id="playSelectedBtn" class="btn-small btn-success" style="display:none;" onclick="submitSelectedCards()">出す (0枚)</button>
           <button id="unoBtn" class="btn-small btn-uno" onclick="callUno()">UNO!</button>
           <button id="drawBtn" class="btn-small btn-primary" onclick="handleDrawAction()">1枚引く</button>
           <button id="passBtn" class="btn-small btn-outline" style="display:none;" onclick="passAfterDraw()">パス</button>
         </div>
+      </div>
+
+      <div style="font-size:11px; color:#64748b; font-weight:600;">
+        ※同じ数字・記号のカードは複数タップして一気に重ね出しできます
       </div>
 
       <div class="hand-grid" id="handGrid"></div>
@@ -534,14 +610,14 @@
   </div>
 
   <script>
-    // ▼▼▼ 初期アイコンの画像ファイル名・URLをここに設定（増減自由） ▼▼▼
+    // ▼▼▼ 初期アイコンの画像ファイル名・URLをここに設定 ▼▼▼
     const DEFAULT_ICONS = [
       "m3.jpg",
       "0eb03a7d-efce-4148-9a32-9ff973f3fdbb.jpg",
       "48ac578f-7e9b-458a-a0ba-72f830a9d508.jpg",
       "5853a5e2-b83c-4b83-982f-9c342a2d45c7.jpg"
     ];
-    // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
+    // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
 
     const FALLBACK_AVATAR = "data:image/svg+xml;utf8," + encodeURIComponent(
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="32" fill="#e2e8f0"/><circle cx="32" cy="24" r="11" fill="#64748b"/><path d="M13 55c0-10 8.5-17 19-17s19 7 19 17" fill="#64748b"/></svg>`
@@ -580,9 +656,12 @@
     let currentRoom = null;
     let roomRef = null;
     let roomData = null;
-    let pendingWildIndex = null;
+    let selectedIndices = [];
+    let pendingWildIndices = null;
     let hasDrawnThisTurn = false;
     let celebratedWinner = false;
+    let wasMyTurnPrev = false;
+    let splashTimer = null;
 
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") window.open("https://classroom.google.com", "_blank");
@@ -603,6 +682,17 @@
       document.getElementById("joinPanel").style.display = name === "join" ? "flex" : "none";
       document.getElementById("lobbyPanel").style.display = name === "lobby" ? "flex" : "none";
       document.getElementById("gamePanel").style.display = name === "game" ? "flex" : "none";
+    }
+
+    function triggerTurnSplash() {
+      const el = document.getElementById("turnSplash");
+      el.classList.remove("show");
+      void el.offsetWidth;
+      el.classList.add("show");
+      if (splashTimer) clearTimeout(splashTimer);
+      splashTimer = setTimeout(() => {
+        el.classList.remove("show");
+      }, 1500);
     }
 
     function renderIconGrid() {
@@ -665,6 +755,8 @@
       if (!roomName) return alert("合言葉を入力してください");
       currentRoom = roomName;
       celebratedWinner = false;
+      wasMyTurnPrev = false;
+      selectedIndices = [];
 
       if (roomRef) roomRef.off();
       roomRef = db.ref("uno_rooms/" + roomName);
@@ -729,6 +821,7 @@
         }
         roomData = val;
         if (val.status === "waiting") {
+          wasMyTurnPrev = false;
           showPanel("lobby");
           renderLobby();
         } else {
@@ -871,6 +964,7 @@
 
       hasDrawnThisTurn = false;
       celebratedWinner = false;
+      selectedIndices = [];
 
       roomRef.update({
         status: "playing",
@@ -907,7 +1001,7 @@
       return { drawn, deck: d, discardPile: p };
     }
 
-    function canPlayCard(card, topCard, currentColor) {
+    function canPlayFirstCard(card, topCard, currentColor) {
       if (!topCard) return true;
       if (card.color === "wild") return true;
       if (card.color === currentColor) return true;
@@ -915,7 +1009,8 @@
       return false;
     }
 
-    window.onCardClick = function(index) {
+    // 手札のカードをタップして選択・解除（同数字・同記号なら何枚でも重ね選択可）
+    window.onCardToggle = function(index) {
       if (!roomData || roomData.status !== "playing") return;
       const players = roomData.playerOrder || [];
       if (players[roomData.turnIndex] !== myId) return;
@@ -924,36 +1019,73 @@
       const card = myHand[index];
       const pile = roomData.discardPile || [];
       const topCard = pile[pile.length - 1];
+      if (!card) return;
 
-      if (!card || !canPlayCard(card, topCard, roomData.currentColor)) return;
+      const pos = selectedIndices.indexOf(index);
+      if (pos !== -1) {
+        // すでに選択済みなら、それ以降の選択も含めて解除
+        selectedIndices = selectedIndices.slice(0, pos);
+        renderGame();
+        return;
+      }
 
-      if (card.color === "wild") {
-        pendingWildIndex = index;
+      if (selectedIndices.length === 0) {
+        // 1枚目は場のルールに従って出せるカードのみ選択可能
+        if (!canPlayFirstCard(card, topCard, roomData.currentColor)) return;
+        selectedIndices.push(index);
+      } else {
+        // 2枚目以降は「1枚目と同じ数字・記号（value）」なら重ね出し可能
+        const firstCard = myHand[selectedIndices[0]];
+        if (firstCard && card.value === firstCard.value) {
+          selectedIndices.push(index);
+        } else if (canPlayFirstCard(card, topCard, roomData.currentColor)) {
+          // 違う数字で出せるカードをタップした場合は選択を切り替え
+          selectedIndices = [index];
+        }
+      }
+
+      renderGame();
+    };
+
+    window.submitSelectedCards = function() {
+      if (!roomData || roomData.status !== "playing") return;
+      const players = roomData.playerOrder || [];
+      if (players[roomData.turnIndex] !== myId) return;
+      if (selectedIndices.length === 0) return;
+
+      const myHand = roomData.hands?.[myId] || [];
+      const lastCard = myHand[selectedIndices[selectedIndices.length - 1]];
+
+      if (lastCard && lastCard.color === "wild") {
+        pendingWildIndices = [...selectedIndices];
         document.getElementById("colorModal").style.display = "flex";
         return;
       }
 
-      executePlay(index, card.color);
+      executeMultiPlay([...selectedIndices], lastCard.color);
     };
 
     window.confirmWildColor = function(chosenColor) {
       document.getElementById("colorModal").style.display = "none";
-      if (pendingWildIndex === null) return;
-      const idx = pendingWildIndex;
-      pendingWildIndex = null;
-      executePlay(idx, chosenColor);
+      if (!pendingWildIndices || pendingWildIndices.length === 0) return;
+      const indices = [...pendingWildIndices];
+      pendingWildIndices = null;
+      executeMultiPlay(indices, chosenColor);
     };
 
-    function executePlay(index, chosenColor) {
+    function executeMultiPlay(indices, chosenColor) {
       const players = roomData.playerOrder || [];
       const total = players.length;
       const currIdx = roomData.turnIndex;
-      const myHand = [...(roomData.hands?.[myId] || [])];
-      const card = myHand[index];
-      myHand.splice(index, 1);
+      const oldHand = [...(roomData.hands?.[myId] || [])];
+
+      // 選択順にカードを取り出す
+      const playedCards = indices.map((i) => oldHand[i]);
+      const indexSet = new Set(indices);
+      const myHand = oldHand.filter((_, idx) => !indexSet.has(idx));
 
       let deck = [...(roomData.deck || [])];
-      let discardPile = [...(roomData.discardPile || []), card];
+      let discardPile = [...(roomData.discardPile || []), ...playedCards];
       let direction = roomData.direction || 1;
       let nextIdx = getNextIndex(currIdx, direction, total, 1);
 
@@ -964,8 +1096,7 @@
         [`unoDeclared/${myId}`]: myHand.length === 1 ? Boolean(roomData.unoDeclared?.[myId]) : false
       };
 
-      // 手札が1枚になったのにUNO宣言していない場合、自動ペナルティ（+2枚）にするかボタンで宣言させるか：
-      // 残り1枚になった瞬間UNO未宣言なら2枚引かせる厳格ルール
+      // 残り1枚になったのにUNO未宣言なら2枚ペナルティ
       if (myHand.length === 1 && !roomData.unoDeclared?.[myId]) {
         const pen = drawFromDeck(deck, discardPile, 2);
         deck = pen.deck;
@@ -980,31 +1111,36 @@
       if (myHand.length === 0) {
         updates.status = "finished";
         updates.winner = myId;
+        selectedIndices = [];
         hasDrawnThisTurn = false;
         roomRef.update(updates);
         return;
       }
 
-      if (card.value === "REV") {
+      const mainCard = playedCards[playedCards.length - 1];
+      const count = playedCards.length;
+
+      if (mainCard.value === "REV") {
         if (total === 2) {
-          nextIdx = getNextIndex(currIdx, direction, total, 2);
+          // 2人対戦時のリバースはスキップ扱い（枚数分スキップ）
+          nextIdx = getNextIndex(currIdx, direction, total, 1 + count);
         } else {
-          direction = direction * -1;
+          if (count % 2 === 1) direction = direction * -1;
           nextIdx = getNextIndex(currIdx, direction, total, 1);
         }
-      } else if (card.value === "SKIP") {
-        nextIdx = getNextIndex(currIdx, direction, total, 2);
-      } else if (card.value === "+2") {
+      } else if (mainCard.value === "SKIP") {
+        nextIdx = getNextIndex(currIdx, direction, total, 1 + count);
+      } else if (mainCard.value === "+2") {
         const targetId = players[nextIdx];
-        const res = drawFromDeck(deck, discardPile, 2);
+        const res = drawFromDeck(deck, discardPile, 2 * count);
         const targetHand = [...(roomData.hands?.[targetId] || []), ...res.drawn];
         updates.deck = res.deck;
         updates.discardPile = res.discardPile;
         updates[`hands/${targetId}`] = targetHand;
         nextIdx = getNextIndex(currIdx, direction, total, 2);
-      } else if (card.value === "+4") {
+      } else if (mainCard.value === "+4") {
         const targetId = players[nextIdx];
-        const res = drawFromDeck(deck, discardPile, 4);
+        const res = drawFromDeck(deck, discardPile, 4 * count);
         const targetHand = [...(roomData.hands?.[targetId] || []), ...res.drawn];
         updates.deck = res.deck;
         updates.discardPile = res.discardPile;
@@ -1014,6 +1150,7 @@
 
       updates.direction = direction;
       updates.turnIndex = nextIdx;
+      selectedIndices = [];
       hasDrawnThisTurn = false;
       roomRef.update(updates);
     }
@@ -1028,6 +1165,7 @@
 
       const myHand = [...(roomData.hands?.[myId] || []), ...res.drawn];
       hasDrawnThisTurn = true;
+      selectedIndices = [];
 
       roomRef.update({
         deck: res.deck,
@@ -1044,6 +1182,7 @@
 
       const nextIdx = getNextIndex(roomData.turnIndex, roomData.direction || 1, players.length, 1);
       hasDrawnThisTurn = false;
+      selectedIndices = [];
       roomRef.update({ turnIndex: nextIdx });
     };
 
@@ -1073,7 +1212,16 @@
       const currPid = players[roomData.turnIndex];
       const isMyTurn = roomData.status === "playing" && currPid === myId;
 
-      if (!isMyTurn) hasDrawnThisTurn = false;
+      // 自分の番に切り替わった瞬間だけ画面ど真ん中に強調表示を出す
+      if (isMyTurn && !wasMyTurnPrev) {
+        triggerTurnSplash();
+      }
+      wasMyTurnPrev = isMyTurn;
+
+      if (!isMyTurn) {
+        hasDrawnThisTurn = false;
+        selectedIndices = [];
+      }
 
       document.getElementById("deckCountText").textContent = `山札: ${(roomData.deck || []).length}枚`;
       document.getElementById("currentColorText").textContent = `現在の色: ${COLOR_JP[roomData.currentColor] || "-"}`;
@@ -1107,6 +1255,7 @@
       const backBtn = document.getElementById("backToLobbyBtn");
 
       if (roomData.status === "finished") {
+        statusEl.className = "status-box";
         const winName = members[roomData.winner]?.name || "プレイヤー";
         statusEl.textContent = roomData.winner === myId
           ? "勝利！手札をすべて出し切りました！"
@@ -1120,6 +1269,7 @@
         backBtn.style.display = "none";
         const dirText = (roomData.direction || 1) === 1 ? "時計回り" : "反時計回り";
         const currName = members[currPid]?.name || "プレイヤー";
+        statusEl.className = "status-box" + (isMyTurn ? " my-turn-bar" : "");
         statusEl.textContent = isMyTurn
           ? `あなたの番です（${dirText}・色: ${COLOR_JP[roomData.currentColor]}）`
           : `${currName} さんの番です（${dirText}・色: ${COLOR_JP[roomData.currentColor]}）`;
@@ -1127,6 +1277,14 @@
 
       const myHand = roomData.hands?.[myId] || [];
       document.getElementById("myHandTitle").textContent = `自分の手札（${myHand.length}枚）`;
+
+      const playBtn = document.getElementById("playSelectedBtn");
+      if (isMyTurn && selectedIndices.length > 0) {
+        playBtn.style.display = "inline-flex";
+        playBtn.textContent = `出す (${selectedIndices.length}枚)`;
+      } else {
+        playBtn.style.display = "none";
+      }
 
       const unoBtn = document.getElementById("unoBtn");
       unoBtn.className = "btn-small btn-uno" + (myHand.length <= 2 && !roomData.unoDeclared?.[myId] ? " active-uno" : "");
@@ -1136,17 +1294,27 @@
 
       const handGrid = document.getElementById("handGrid");
       handGrid.innerHTML = "";
+      const firstSelectedCard = selectedIndices.length > 0 ? myHand[selectedIndices[0]] : null;
+
       myHand.forEach((card, idx) => {
-        const playable = isMyTurn && canPlayCard(card, topCard, roomData.currentColor);
+        const selOrder = selectedIndices.indexOf(idx);
+        const isSelected = selOrder !== -1;
+        const canSelect = isMyTurn && (
+          isSelected ||
+          (selectedIndices.length === 0 && canPlayFirstCard(card, topCard, roomData.currentColor)) ||
+          (selectedIndices.length > 0 && (card.value === firstSelectedCard.value || canPlayFirstCard(card, topCard, roomData.currentColor)))
+        );
+
         const div = document.createElement("div");
-        div.className = `card ${card.color} ${playable ? "playable" : ""}`;
-        div.style.opacity = isMyTurn && !playable ? "0.5" : "1";
+        div.className = `card ${card.color} ${canSelect ? "playable" : ""} ${isSelected ? "selected-card" : ""}`;
+        div.style.opacity = isMyTurn && !canSelect ? "0.48" : "1";
         div.innerHTML = `
+          ${isSelected ? `<div class="card-order-badge">${selOrder + 1}</div>` : ""}
           <div class="card-top">${COLOR_JP[card.color]}</div>
           <div class="card-mid">${card.label}</div>
           <div class="card-bot">${card.value}</div>
         `;
-        div.onclick = () => onCardClick(idx);
+        div.onclick = () => onCardToggle(idx);
         handGrid.appendChild(div);
       });
     }
