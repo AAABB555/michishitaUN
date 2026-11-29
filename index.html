@@ -200,18 +200,20 @@
     .btn-uno {
       background: #e11d48;
       color: #ffffff;
-      width: auto;
       padding: 0 14px;
       height: 36px;
       font-size: 12.5px;
       border-radius: 18px;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .btn-uno.active-uno {
-      animation: pulseUno 1s infinite;
+      animation: pulseUno 0.8s infinite;
+      box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.3);
     }
     @keyframes pulseUno {
       0%, 100% { transform: scale(1); }
-      50% { transform: scale(1.06); }
+      50% { transform: scale(1.07); }
     }
     .btn-kick {
       background: #fee2e2;
@@ -415,6 +417,7 @@
       font-size: 13px;
       font-weight: 800;
       color: #334155;
+      white-space: nowrap;
     }
     .hand-actions {
       display: flex;
@@ -424,12 +427,18 @@
     }
     .btn-small {
       height: 36px;
-      padding: 0 13px;
+      padding: 0 14px;
       border-radius: 18px;
       font-size: 12px;
       font-weight: 800;
       border: none;
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap;
+      line-height: 1;
+      flex-shrink: 0;
     }
     .hand-grid {
       display: flex;
@@ -581,12 +590,11 @@
           <button id="playSelectedBtn" class="btn-small btn-success" style="display:none;" onclick="submitSelectedCards()">出す (0枚)</button>
           <button id="unoBtn" class="btn-small btn-uno" onclick="callUno()">UNO!</button>
           <button id="drawBtn" class="btn-small btn-primary" onclick="handleDrawAction()">1枚引く</button>
-          <button id="passBtn" class="btn-small btn-outline" style="display:none;" onclick="passAfterDraw()">パス</button>
         </div>
       </div>
 
       <div style="font-size:11px; color:#64748b; font-weight:600;">
-        ※同じ数字・記号の重ね出しや、同じ色で数字+1（例: 2→3）の連鎖出しができます
+        ※同じ数字・記号の重ね出しや、同じ色で数字+1（例: 2→3）の連鎖出しができます。出せるカードが出るまで引き続けられます
       </div>
 
       <div class="hand-grid" id="handGrid"></div>
@@ -653,10 +661,10 @@
     let roomData = null;
     let selectedIndices = [];
     let pendingWildIndices = null;
-    let hasDrawnThisTurn = false;
     let celebratedWinner = false;
     let wasMyTurnPrev = false;
     let splashTimer = null;
+    let unoPenaltyTimer = null;
 
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") window.open("https://classroom.google.com", "_blank");
@@ -779,6 +787,7 @@
             pendingDrawType: null,
             hands: {},
             unoDeclared: {},
+            unoDeadline: {},
             winner: null
           };
         }
@@ -815,6 +824,7 @@
         const val = snap.val();
         if (!val) {
           roomData = null;
+          clearUnoTimer();
           showPanel("join");
           return;
         }
@@ -825,6 +835,7 @@
           roomRef.off();
           roomRef = null;
           roomData = null;
+          clearUnoTimer();
           showPanel("join");
           return;
         }
@@ -834,6 +845,7 @@
           roomRef.off();
           roomRef = null;
           roomData = null;
+          clearUnoTimer();
           showPanel("join");
           return;
         }
@@ -841,12 +853,55 @@
         roomData = val;
         if (val.status === "waiting") {
           wasMyTurnPrev = false;
+          clearUnoTimer();
           showPanel("lobby");
           renderLobby();
         } else {
           showPanel("game");
+          checkMyUnoPenaltyTimer();
           renderGame();
         }
+      });
+    }
+
+    function clearUnoTimer() {
+      if (unoPenaltyTimer) {
+        clearTimeout(unoPenaltyTimer);
+        unoPenaltyTimer = null;
+      }
+    }
+
+    // 自分の手札が残り1枚になってから10秒以内にUNO宣言がない場合、2枚ペナルティを与える
+    function checkMyUnoPenaltyTimer() {
+      clearUnoTimer();
+      if (!roomData || roomData.status !== "playing") return;
+      const myHand = roomData.hands?.[myId] || [];
+      const declared = Boolean(roomData.unoDeclared?.[myId]);
+      const deadline = roomData.unoDeadline?.[myId];
+
+      if (myHand.length === 1 && !declared && deadline) {
+        const remainingMs = Math.max(0, deadline - Date.now());
+        unoPenaltyTimer = setTimeout(() => {
+          applyUnoPenaltyIfNeeded();
+        }, remainingMs);
+      }
+    }
+
+    function applyUnoPenaltyIfNeeded() {
+      if (!roomRef || !roomData || roomData.status !== "playing") return;
+      const myHand = roomData.hands?.[myId] || [];
+      const declared = Boolean(roomData.unoDeclared?.[myId]);
+      const deadline = roomData.unoDeadline?.[myId];
+      if (myHand.length !== 1 || declared || !deadline || Date.now() < deadline) return;
+
+      const res = drawFromDeck(roomData.deck || [], roomData.discardPile || [], 2);
+      const nextHand = [...myHand, ...res.drawn];
+      roomRef.update({
+        deck: res.deck,
+        discardPile: res.discardPile,
+        [`hands/${myId}`]: nextHand,
+        [`unoDeclared/${myId}`]: false,
+        [`unoDeadline/${myId}`]: null
       });
     }
 
@@ -922,6 +977,7 @@
       targetRef.off();
       roomRef = null;
       roomData = null;
+      clearUnoTimer();
 
       targetRef.transaction((curr) => {
         if (!curr) return null;
@@ -931,28 +987,25 @@
         if (curr.members) delete curr.members[myId];
         if (curr.hands) delete curr.hands[myId];
         if (curr.unoDeclared) delete curr.unoDeclared[myId];
+        if (curr.unoDeadline) delete curr.unoDeadline[myId];
         if (curr.leaderId === myId) curr.leaderId = nextOrder[0];
         return curr;
       });
       showPanel("join");
     };
 
-    // 合計112枚デッキを作成
     function createDeck112() {
       const cards = [];
       for (const color of COLORS) {
-        // 0は各色2枚（4色×2 = 8枚）
         cards.push({ color, value: "0", label: "0" });
         cards.push({ color, value: "0", label: "0" });
 
-        // 1〜9は各色2枚ずつ（4色×9×2 = 72枚）
         for (let n = 1; n <= 9; n++) {
           const s = String(n);
           cards.push({ color, value: s, label: s });
           cards.push({ color, value: s, label: s });
         }
 
-        // SKIP, REV, +2 は各色2枚ずつ（4色×3×2 = 24枚）
         const specials = ["SKIP", "REV", "+2"];
         for (const v of specials) {
           const label = v === "SKIP" ? "⊘" : v === "REV" ? "⇄" : v;
@@ -961,7 +1014,6 @@
         }
       }
 
-      // WILD, +4 は各4枚ずつ（4×2 = 8枚） -> 合計 8 + 72 + 24 + 8 = 112枚
       for (let i = 0; i < 4; i++) {
         cards.push({ color: "wild", value: "WILD", label: "W" });
         cards.push({ color: "wild", value: "+4", label: "+4" });
@@ -987,9 +1039,11 @@
       const deck = createDeck112();
       const hands = {};
       const unoDeclared = {};
+      const unoDeadline = {};
       for (const pid of players) {
         hands[pid] = deck.splice(0, 7);
         unoDeclared[pid] = false;
+        unoDeadline[pid] = null;
       }
 
       let firstCard = deck.pop();
@@ -998,9 +1052,9 @@
         firstCard = deck.pop();
       }
 
-      hasDrawnThisTurn = false;
       celebratedWinner = false;
       selectedIndices = [];
+      clearUnoTimer();
 
       roomRef.update({
         status: "playing",
@@ -1013,6 +1067,7 @@
         pendingDrawType: null,
         hands,
         unoDeclared,
+        unoDeadline,
         winner: null
       });
     };
@@ -1045,7 +1100,6 @@
 
     function canPlayFirstCard(card, topCard, currentColor, pendingDrawType) {
       if (!card) return false;
-      // ドロー蓄積中の場合、同じドローカード（+2または+4）のみ重ねてパス可能
       if (pendingDrawType) {
         return card.value === pendingDrawType;
       }
@@ -1056,9 +1110,6 @@
       return false;
     }
 
-    // 2枚目以降を重ねられる条件：
-    // 1) 1枚目と同じ数字・記号（色違いOK）
-    // 2) 直前に選んだカードと同じ色で、数字が+1（例: 2 -> 3）
     function canStackNextCard(prevCard, firstCard, nextCard, pendingDrawType) {
       if (!prevCard || !firstCard || !nextCard) return false;
       if (pendingDrawType) {
@@ -1074,6 +1125,10 @@
         return true;
       }
       return false;
+    }
+
+    function hasAnyPlayableCard(hand, topCard, currentColor, pendingDrawType) {
+      return (hand || []).some((c) => canPlayFirstCard(c, topCard, currentColor, pendingDrawType));
     }
 
     window.onCardToggle = function(index) {
@@ -1147,38 +1202,32 @@
       const indexSet = new Set(indices);
       const myHand = oldHand.filter((_, idx) => !indexSet.has(idx));
 
-      let deck = [...(roomData.deck || [])];
-      let discardPile = [...(roomData.discardPile || []), ...playedCards];
+      const deck = [...(roomData.deck || [])];
+      const discardPile = [...(roomData.discardPile || []), ...playedCards];
       let direction = roomData.direction || 1;
       let nextIdx = getNextIndex(currIdx, direction, total, 1);
       let pendingDraw = roomData.pendingDraw || 0;
       let pendingDrawType = roomData.pendingDrawType || null;
 
+      const isNowOneCard = myHand.length === 1;
+      const alreadyDeclared = isNowOneCard ? Boolean(roomData.unoDeclared?.[myId]) : false;
+
       const updates = {
         [`hands/${myId}`]: myHand,
         discardPile,
         currentColor: chosenColor,
-        [`unoDeclared/${myId}`]: myHand.length === 1 ? Boolean(roomData.unoDeclared?.[myId]) : false
+        deck,
+        [`unoDeclared/${myId}`]: isNowOneCard ? alreadyDeclared : false,
+        [`unoDeadline/${myId}`]: isNowOneCard && !alreadyDeclared ? Date.now() + 10000 : null
       };
-
-      if (myHand.length === 1 && !roomData.unoDeclared?.[myId]) {
-        const pen = drawFromDeck(deck, discardPile, 2);
-        deck = pen.deck;
-        discardPile = pen.discardPile;
-        myHand.push(...pen.drawn);
-        updates[`hands/${myId}`] = myHand;
-        updates.discardPile = discardPile;
-      }
-
-      updates.deck = deck;
 
       if (myHand.length === 0) {
         updates.status = "finished";
         updates.winner = myId;
         updates.pendingDraw = 0;
         updates.pendingDrawType = null;
+        updates[`unoDeadline/${myId}`] = null;
         selectedIndices = [];
-        hasDrawnThisTurn = false;
         roomRef.update(updates);
         return;
       }
@@ -1187,10 +1236,10 @@
       const count = playedCards.length;
 
       if (mainCard.value === "+2") {
-        pendingDraw += 2 * count;
+        pendingDraw = pendingDraw + 2 * count;
         pendingDrawType = "+2";
       } else if (mainCard.value === "+4") {
-        pendingDraw += 4 * count;
+        pendingDraw = pendingDraw + 4 * count;
         pendingDrawType = "+4";
       } else if (mainCard.value === "REV") {
         if (total === 2) {
@@ -1208,7 +1257,6 @@
       updates.pendingDraw = pendingDraw;
       updates.pendingDrawType = pendingDrawType;
       selectedIndices = [];
-      hasDrawnThisTurn = false;
       roomRef.update(updates);
     }
 
@@ -1217,19 +1265,24 @@
       const players = roomData.playerOrder || [];
       if (players[roomData.turnIndex] !== myId) return;
 
-      // ドロー蓄積がある場合は累積枚数をまとめて引いてターン終了
-      if ((roomData.pendingDraw || 0) > 0) {
-        const res = drawFromDeck(roomData.deck || [], roomData.discardPile || [], roomData.pendingDraw);
+      const pile = roomData.discardPile || [];
+      const topCard = pile[pile.length - 1];
+      const pendingDraw = roomData.pendingDraw || 0;
+      const pendingDrawType = pendingDraw > 0 ? roomData.pendingDrawType : null;
+
+      // +2 / +4 の累積ドローを受ける場合
+      if (pendingDraw > 0) {
+        const res = drawFromDeck(roomData.deck || [], roomData.discardPile || [], pendingDraw);
         const myHand = [...(roomData.hands?.[myId] || []), ...res.drawn];
         const nextIdx = getNextIndex(roomData.turnIndex, roomData.direction || 1, players.length, 1);
         selectedIndices = [];
-        hasDrawnThisTurn = false;
 
         roomRef.update({
           deck: res.deck,
           discardPile: res.discardPile,
           [`hands/${myId}`]: myHand,
           [`unoDeclared/${myId}`]: false,
+          [`unoDeadline/${myId}`]: null,
           pendingDraw: 0,
           pendingDrawType: null,
           turnIndex: nextIdx
@@ -1237,46 +1290,50 @@
         return;
       }
 
-      if (hasDrawnThisTurn) return;
+      // 通常ドロー：すでに手札に出せるカードがある場合は引けない
+      const currentHand = roomData.hands?.[myId] || [];
+      if (hasAnyPlayableCard(currentHand, topCard, roomData.currentColor, null)) {
+        return;
+      }
 
       const res = drawFromDeck(roomData.deck || [], roomData.discardPile || [], 1);
       if (res.drawn.length === 0) return;
 
-      const myHand = [...(roomData.hands?.[myId] || []), ...res.drawn];
-      hasDrawnThisTurn = true;
+      const myHand = [...currentHand, ...res.drawn];
       selectedIndices = [];
 
+      // 1枚引いて出せるカードが出たらそこでストップ（出せるようになる）、まだ出せなければ続けて引ける
       roomRef.update({
         deck: res.deck,
         discardPile: res.discardPile,
         [`hands/${myId}`]: myHand,
-        [`unoDeclared/${myId}`]: false
+        [`unoDeclared/${myId}`]: false,
+        [`unoDeadline/${myId}`]: null
       });
-    };
-
-    window.passAfterDraw = function() {
-      if (!roomData || roomData.status !== "playing") return;
-      const players = roomData.playerOrder || [];
-      if (players[roomData.turnIndex] !== myId || !hasDrawnThisTurn) return;
-
-      const nextIdx = getNextIndex(roomData.turnIndex, roomData.direction || 1, players.length, 1);
-      hasDrawnThisTurn = false;
-      selectedIndices = [];
-      roomRef.update({ turnIndex: nextIdx });
     };
 
     window.callUno = function() {
       if (!roomRef || !roomData || roomData.status !== "playing") return;
       const count = (roomData.hands?.[myId] || []).length;
-      if (count <= 2) {
-        roomRef.child(`unoDeclared/${myId}`).set(true);
+      if (count === 1) {
+        roomRef.update({
+          [`unoDeclared/${myId}`]: true,
+          [`unoDeadline/${myId}`]: null
+        });
       }
     };
 
     window.backToLobby = function() {
       if (!roomRef || !roomData) return;
       if (roomData.leaderId === myId) {
-        roomRef.update({ status: "waiting", winner: null, pendingDraw: 0, pendingDrawType: null });
+        roomRef.update({
+          status: "waiting",
+          winner: null,
+          pendingDraw: 0,
+          pendingDrawType: null,
+          unoDeclared: {},
+          unoDeadline: {}
+        });
       } else {
         showPanel("lobby");
         renderLobby();
@@ -1299,7 +1356,6 @@
       wasMyTurnPrev = isMyTurn;
 
       if (!isMyTurn) {
-        hasDrawnThisTurn = false;
         selectedIndices = [];
       }
 
@@ -1374,7 +1430,8 @@
       }
 
       const unoBtn = document.getElementById("unoBtn");
-      unoBtn.className = "btn-small btn-uno" + (myHand.length <= 2 && !roomData.unoDeclared?.[myId] ? " active-uno" : "");
+      const needUnoCall = myHand.length === 1 && !roomData.unoDeclared?.[myId];
+      unoBtn.className = "btn-small btn-uno" + (needUnoCall ? " active-uno" : "");
 
       const drawBtn = document.getElementById("drawBtn");
       if (pendingDraw > 0) {
@@ -1382,10 +1439,9 @@
         drawBtn.disabled = !isMyTurn;
       } else {
         drawBtn.textContent = "1枚引く";
-        drawBtn.disabled = !isMyTurn || hasDrawnThisTurn;
+        const canDrawNormal = isMyTurn && !hasAnyPlayableCard(myHand, topCard, roomData.currentColor, null);
+        drawBtn.disabled = !canDrawNormal;
       }
-
-      document.getElementById("passBtn").style.display = isMyTurn && hasDrawnThisTurn && pendingDraw === 0 ? "inline-flex" : "none";
 
       const handGrid = document.getElementById("handGrid");
       handGrid.innerHTML = "";
