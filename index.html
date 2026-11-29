@@ -673,7 +673,7 @@
       </div>
 
       <div style="font-size:11px; color:#64748b; font-weight:600;">
-        ※同じ数字・記号の重ね出しや、同じ色で数字+1（例: 2→3）の連鎖出しができます。出せるカードが出るまで引き続けられます
+        ※同じ数字・記号（0〜9、+2、+4、リバース、スキップ等）のカード同士で重ね出しできます。出せるカードが出るまで引き続けられます
       </div>
 
       <div class="hand-grid-wrapper" id="handGridWrapper">
@@ -1165,6 +1165,16 @@
         }
 
         return curr;
+      }, (err, committed) => {
+        if (committed) {
+          localStorage.removeItem("uno_current_room");
+          if (roomRef) {
+            roomRef.off();
+            roomRef = null;
+          }
+          roomData = null;
+          showPanel("join");
+        }
       });
     };
 
@@ -1268,10 +1278,6 @@
       return { drawn, deck: d, discardPile: p };
     }
 
-    function isNumberCard(card) {
-      return card && /^[0-9]$/.test(card.value);
-    }
-
     function canPlayFirstCard(card, topCard, currentColor, pendingDrawType) {
       if (!card) return false;
       if (pendingDrawType && card.value === pendingDrawType) {
@@ -1284,21 +1290,13 @@
       return false;
     }
 
+    // 重ね出し条件：カードに書いてある文字・記号（value）が同じ場合のみ（色だけでは重ねられない）
     function canStackNextCard(prevCard, firstCard, nextCard, pendingDrawType) {
       if (!prevCard || !firstCard || !nextCard) return false;
-      if (pendingDrawType && nextCard.value === pendingDrawType) {
-        return true;
+      if (pendingDrawType) {
+        return nextCard.value === pendingDrawType;
       }
-      if (nextCard.value === firstCard.value) return true;
-      if (
-        isNumberCard(prevCard) &&
-        isNumberCard(nextCard) &&
-        prevCard.color === nextCard.color &&
-        Number(nextCard.value) === Number(prevCard.value) + 1
-      ) {
-        return true;
-      }
-      return false;
+      return nextCard.value === firstCard.value;
     }
 
     function hasAnyPlayableCard(hand, topCard, currentColor, pendingDrawType) {
