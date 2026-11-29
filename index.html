@@ -885,7 +885,10 @@
       if (roomRef) roomRef.off();
       roomRef = db.ref("uno_rooms/" + roomName);
 
+      let blockedByRetired = false;
+
       roomRef.transaction((curr) => {
+        blockedByRetired = false;
         if (!curr || curr.status === "finished") {
           return {
             leaderId: myId,
@@ -902,8 +905,14 @@
             hands: {},
             unoDeclared: {},
             unoDeadline: {},
+            retiredPlayers: {},
             winner: null
           };
+        }
+
+        if (curr.retiredPlayers && curr.retiredPlayers[myId]) {
+          blockedByRetired = true;
+          return;
         }
 
         const order = curr.playerOrder || [];
@@ -924,6 +933,16 @@
         return curr;
       }, (err, committed, snap) => {
         if (!committed) {
+          if (roomRef) {
+            roomRef.off();
+            roomRef = null;
+          }
+          if (blockedByRetired) {
+            localStorage.removeItem("uno_current_room");
+            showPanel("join");
+            if (!isAutoRestore) alert("リタイアした部屋には再参加できません");
+            return;
+          }
           if (isAutoRestore) {
             localStorage.removeItem("uno_current_room");
             showPanel("join");
@@ -1122,59 +1141,63 @@
 
     window.retireGame = function() {
       if (!roomRef || !roomData || roomData.status !== "playing") return;
-      if (!confirm("リタイアしますか？手札は山札に戻されます。")) return;
+      if (!confirm("リタイアしますか？手札は山札に戻され、この部屋には戻れなくなります。")) return;
 
       clearUnoTimer();
+      localStorage.removeItem("uno_current_room");
       const targetRef = roomRef;
+      if (roomRef) {
+        roomRef.off();
+        roomRef = null;
+      }
+      roomData = null;
+      showPanel("join");
+
       targetRef.transaction((curr) => {
-        if (!curr || curr.status !== "playing") return curr;
+        if (!curr) return null;
+        if (!curr.retiredPlayers) curr.retiredPlayers = {};
+        curr.retiredPlayers[myId] = true;
+
         const oldOrder = curr.playerOrder || [];
         const myIdx = oldOrder.indexOf(myId);
-        if (myIdx === -1) return curr;
-
         const myCards = curr.hands?.[myId] || [];
-        const nextDeck = shuffleArray([...(curr.deck || []), ...myCards]);
-        const nextOrder = oldOrder.filter((id) => id !== myId);
 
-        if (nextOrder.length === 0) {
-          return null;
+        if (myIdx !== -1) {
+          curr.deck = shuffleArray([...(curr.deck || []), ...myCards]);
+          const nextOrder = oldOrder.filter((id) => id !== myId);
+          curr.playerOrder = nextOrder;
+
+          if (nextOrder.length === 0) {
+            return null;
+          }
+
+          let nextTurnIndex = curr.turnIndex || 0;
+          if (myIdx < nextTurnIndex) {
+            nextTurnIndex = Math.max(0, nextTurnIndex - 1);
+          }
+          if (nextTurnIndex >= nextOrder.length) {
+            nextTurnIndex = 0;
+          }
+          curr.turnIndex = nextTurnIndex;
+
+          if (curr.leaderId === myId) {
+            curr.leaderId = nextOrder[0];
+          }
+
+          if (nextOrder.length === 1) {
+            curr.status = "finished";
+            curr.winner = nextOrder[0];
+            curr.pendingDraw = 0;
+            curr.pendingDrawType = null;
+          }
         }
 
-        let nextTurnIndex = curr.turnIndex || 0;
-        if (myIdx < nextTurnIndex) {
-          nextTurnIndex = Math.max(0, nextTurnIndex - 1);
-        }
-        if (nextTurnIndex >= nextOrder.length) {
-          nextTurnIndex = 0;
-        }
-
-        curr.playerOrder = nextOrder;
-        curr.deck = nextDeck;
-        curr.turnIndex = nextTurnIndex;
         if (curr.members) delete curr.members[myId];
         if (curr.hands) delete curr.hands[myId];
         if (curr.unoDeclared) delete curr.unoDeclared[myId];
         if (curr.unoDeadline) delete curr.unoDeadline[myId];
-        if (curr.leaderId === myId) curr.leaderId = nextOrder[0];
-
-        if (nextOrder.length === 1) {
-          curr.status = "finished";
-          curr.winner = nextOrder[0];
-          curr.pendingDraw = 0;
-          curr.pendingDrawType = null;
-        }
 
         return curr;
-      }, (err, committed) => {
-        if (committed) {
-          localStorage.removeItem("uno_current_room");
-          if (roomRef) {
-            roomRef.off();
-            roomRef = null;
-          }
-          roomData = null;
-          showPanel("join");
-        }
       });
     };
 
@@ -1252,6 +1275,7 @@
         hands,
         unoDeclared,
         unoDeadline,
+        retiredPlayers: {},
         winner: null
       });
     };
@@ -1290,7 +1314,6 @@
       return false;
     }
 
-    // 重ね出し条件：カードに書いてある文字・記号（value）が同じ場合のみ（色だけでは重ねられない）
     function canStackNextCard(prevCard, firstCard, nextCard, pendingDrawType) {
       if (!prevCard || !firstCard || !nextCard) return false;
       if (pendingDrawType) {
