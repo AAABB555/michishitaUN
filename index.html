@@ -193,6 +193,11 @@
       color: #0284c7;
       border: 2px solid #0284c7;
     }
+    .btn-danger-outline {
+      background: #ffffff;
+      color: #dc2626;
+      border: 1.5px solid #fca5a5;
+    }
     .btn-success {
       background: #059669;
       color: #ffffff;
@@ -320,10 +325,17 @@
       border: 1.5px solid #e2e8f0;
       border-radius: 14px;
       padding: 18px 14px;
+      display: grid;
+      grid-template-columns: 92px 1fr 92px;
+      align-items: center;
+    }
+    .deck-slot {
+      display: flex;
+      justify-content: flex-start;
+    }
+    .discard-slot {
       display: flex;
       justify-content: center;
-      align-items: center;
-      gap: 28px;
     }
     .pile-col {
       display: flex;
@@ -347,6 +359,16 @@
       font-weight: 900;
       font-size: 15px;
       box-shadow: 0 4px 10px rgba(15, 23, 42, 0.08);
+      cursor: pointer;
+    }
+    .btn-deck-peek {
+      background: #ffffff;
+      color: #0369a1;
+      border: 1px solid #bae6fd;
+      border-radius: 999px;
+      padding: 3px 9px;
+      font-size: 10.5px;
+      font-weight: 800;
       cursor: pointer;
     }
     .card {
@@ -440,6 +462,9 @@
       line-height: 1;
       flex-shrink: 0;
     }
+    .hand-grid-wrapper {
+      position: relative;
+    }
     .hand-grid {
       display: flex;
       flex-wrap: wrap;
@@ -449,6 +474,35 @@
       background: #f8fafc;
       border: 1px solid #e2e8f0;
       border-radius: 12px;
+      transition: filter 0.15s ease, opacity 0.15s ease;
+    }
+    .hand-grid-wrapper.locked .hand-grid {
+      background: #e2e8f0;
+      opacity: 0.72;
+    }
+    .lock-corner-badge {
+      display: none;
+      position: absolute;
+      top: 6px;
+      right: 8px;
+      background: rgba(15, 23, 42, 0.78);
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 2px 8px;
+      border-radius: 999px;
+      pointer-events: none;
+      z-index: 5;
+    }
+    .hand-grid-wrapper.locked .lock-corner-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .game-footer-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 2px;
     }
     .modal-backdrop {
       display: none;
@@ -464,10 +518,12 @@
       background: #ffffff;
       border-radius: 16px;
       padding: 22px;
-      max-width: 340px;
+      max-width: 380px;
       width: 100%;
       text-align: center;
       box-shadow: 0 14px 32px rgba(0,0,0,0.2);
+      max-height: 82vh;
+      overflow-y: auto;
     }
     .color-choices {
       display: grid;
@@ -483,6 +539,24 @@
       font-size: 14px;
       cursor: pointer;
       color: #ffffff;
+    }
+    .deck-lineup-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 12px;
+      text-align: left;
+    }
+    .deck-lineup-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      font-size: 12.5px;
+      font-weight: 700;
     }
     #turnSplash {
       display: none;
@@ -570,17 +644,22 @@
       <div class="players-strip" id="playersStrip"></div>
 
       <div class="table-area">
-        <div class="pile-col">
-          <div class="deck-back" onclick="handleDrawAction()">UNO</div>
-          <span id="deckCountText">山札: 0枚</span>
-        </div>
-        <div class="pile-col">
-          <div id="discardCard" class="card wild">
-            <div class="card-top" id="discardTop">-</div>
-            <div class="card-mid" id="discardMid">-</div>
-            <div class="card-bot" id="discardBot">場</div>
+        <div class="deck-slot">
+          <div class="pile-col">
+            <div class="deck-back" onclick="handleDrawAction()">UNO</div>
+            <span id="deckCountText">山札: 0枚</span>
+            <button class="btn-deck-peek" onclick="openDeckLineupModal()">山札を見る</button>
           </div>
-          <span id="currentColorText">現在の色: -</span>
+        </div>
+        <div class="discard-slot">
+          <div class="pile-col">
+            <div id="discardCard" class="card wild">
+              <div class="card-top" id="discardTop">-</div>
+              <div class="card-mid" id="discardMid">-</div>
+              <div class="card-bot" id="discardBot">場</div>
+            </div>
+            <span id="currentColorText">現在の色: -</span>
+          </div>
         </div>
       </div>
 
@@ -597,8 +676,15 @@
         ※同じ数字・記号の重ね出しや、同じ色で数字+1（例: 2→3）の連鎖出しができます。出せるカードが出るまで引き続けられます
       </div>
 
-      <div class="hand-grid" id="handGrid"></div>
-      <button class="btn btn-outline" id="backToLobbyBtn" style="display:none;" onclick="backToLobby()">ロビーに戻る</button>
+      <div class="hand-grid-wrapper" id="handGridWrapper">
+        <div class="lock-corner-badge" id="lockBadge">🔒 相手の番</div>
+        <div class="hand-grid" id="handGrid"></div>
+      </div>
+
+      <div class="game-footer-actions">
+        <button class="btn btn-danger-outline" id="retireBtn" onclick="retireGame()">リタイア</button>
+        <button class="btn btn-outline" id="backToLobbyBtn" style="display:none;" onclick="backToLobby()">ロビーに戻る</button>
+      </div>
     </div>
   </div>
 
@@ -611,6 +697,17 @@
         <button class="color-btn" style="background:#eab308; color:#1e293b;" onclick="confirmWildColor('yellow')">黄</button>
         <button class="color-btn" style="background:#16a34a;" onclick="confirmWildColor('green')">緑</button>
       </div>
+    </div>
+  </div>
+
+  <div id="deckModal" class="modal-backdrop" onclick="if(event.target===this)closeDeckLineupModal()">
+    <div class="modal-card">
+      <div style="font-size:16px; font-weight:900; color:#1e293b;">山札ラインナップ</div>
+      <div style="font-size:11.5px; color:#64748b; font-weight:600; margin-top:4px;" id="deckModalSub">
+        現在の残り枚数と内訳（順番は非公開）
+      </div>
+      <div class="deck-lineup-list" id="deckLineupList"></div>
+      <button class="btn btn-outline" style="margin-top:14px; height:38px; font-size:13px;" onclick="closeDeckLineupModal()">閉じる</button>
     </div>
   </div>
 
@@ -674,7 +771,13 @@
       renderIconGrid();
       if (profile.name) {
         syncHeaderProfile();
-        showPanel("join");
+        const savedRoom = localStorage.getItem("uno_current_room");
+        if (savedRoom) {
+          document.getElementById("roomInput").value = savedRoom;
+          joinRoomByName(savedRoom, true);
+        } else {
+          showPanel("join");
+        }
       } else {
         showPanel("profile");
       }
@@ -740,8 +843,15 @@
       if (roomRef && roomData && roomData.status === "waiting") {
         roomRef.child(`members/${myId}`).update({ name: profile.name, icon: profile.icon });
         showPanel("lobby");
+      } else if (roomRef && roomData && roomData.status === "playing") {
+        showPanel("game");
       } else {
-        showPanel("join");
+        const savedRoom = localStorage.getItem("uno_current_room");
+        if (savedRoom) {
+          joinRoomByName(savedRoom, true);
+        } else {
+          showPanel("join");
+        }
       }
     };
 
@@ -763,6 +873,10 @@
     window.joinRoom = function() {
       const roomName = document.getElementById("roomInput").value.trim();
       if (!roomName) return alert("合言葉を入力してください");
+      joinRoomByName(roomName, false);
+    };
+
+    function joinRoomByName(roomName, isAutoRestore) {
       currentRoom = roomName;
       celebratedWinner = false;
       wasMyTurnPrev = false;
@@ -810,20 +924,27 @@
         return curr;
       }, (err, committed, snap) => {
         if (!committed) {
+          if (isAutoRestore) {
+            localStorage.removeItem("uno_current_room");
+            showPanel("join");
+            return;
+          }
           const val = snap ? snap.val() : null;
           if (val && val.status === "playing") alert("すでに対戦が始まっています");
           else if (val && (val.playerOrder || []).length >= MAX_PLAYERS) alert("満員（上限8人）です");
           return;
         }
+        localStorage.setItem("uno_current_room", roomName);
         listenRoom();
       });
-    };
+    }
 
     function listenRoom() {
       roomRef.on("value", (snap) => {
         const val = snap.val();
         if (!val) {
           roomData = null;
+          localStorage.removeItem("uno_current_room");
           clearUnoTimer();
           showPanel("join");
           return;
@@ -835,12 +956,14 @@
           roomRef.off();
           roomRef = null;
           roomData = null;
+          localStorage.removeItem("uno_current_room");
           clearUnoTimer();
           showPanel("join");
           return;
         }
 
         if (!order.includes(myId)) {
+          localStorage.removeItem("uno_current_room");
           alert("パーティーから外れました");
           roomRef.off();
           roomRef = null;
@@ -871,7 +994,6 @@
       }
     }
 
-    // 自分の手札が残り1枚になってから10秒以内にUNO宣言がない場合、2枚ペナルティを与える
     function checkMyUnoPenaltyTimer() {
       clearUnoTimer();
       if (!roomData || roomData.status !== "playing") return;
@@ -972,12 +1094,16 @@
     };
 
     window.leaveRoom = function() {
-      if (!roomRef) return;
+      localStorage.removeItem("uno_current_room");
+      clearUnoTimer();
+      if (!roomRef) {
+        showPanel("join");
+        return;
+      }
       const targetRef = roomRef;
       targetRef.off();
       roomRef = null;
       roomData = null;
-      clearUnoTimer();
 
       targetRef.transaction((curr) => {
         if (!curr) return null;
@@ -992,6 +1118,54 @@
         return curr;
       });
       showPanel("join");
+    };
+
+    window.retireGame = function() {
+      if (!roomRef || !roomData || roomData.status !== "playing") return;
+      if (!confirm("リタイアしますか？手札は山札に戻されます。")) return;
+
+      clearUnoTimer();
+      const targetRef = roomRef;
+      targetRef.transaction((curr) => {
+        if (!curr || curr.status !== "playing") return curr;
+        const oldOrder = curr.playerOrder || [];
+        const myIdx = oldOrder.indexOf(myId);
+        if (myIdx === -1) return curr;
+
+        const myCards = curr.hands?.[myId] || [];
+        const nextDeck = shuffleArray([...(curr.deck || []), ...myCards]);
+        const nextOrder = oldOrder.filter((id) => id !== myId);
+
+        if (nextOrder.length === 0) {
+          return null;
+        }
+
+        let nextTurnIndex = curr.turnIndex || 0;
+        if (myIdx < nextTurnIndex) {
+          nextTurnIndex = Math.max(0, nextTurnIndex - 1);
+        }
+        if (nextTurnIndex >= nextOrder.length) {
+          nextTurnIndex = 0;
+        }
+
+        curr.playerOrder = nextOrder;
+        curr.deck = nextDeck;
+        curr.turnIndex = nextTurnIndex;
+        if (curr.members) delete curr.members[myId];
+        if (curr.hands) delete curr.hands[myId];
+        if (curr.unoDeclared) delete curr.unoDeclared[myId];
+        if (curr.unoDeadline) delete curr.unoDeadline[myId];
+        if (curr.leaderId === myId) curr.leaderId = nextOrder[0];
+
+        if (nextOrder.length === 1) {
+          curr.status = "finished";
+          curr.winner = nextOrder[0];
+          curr.pendingDraw = 0;
+          curr.pendingDrawType = null;
+        }
+
+        return curr;
+      });
     };
 
     function createDeck112() {
@@ -1100,8 +1274,8 @@
 
     function canPlayFirstCard(card, topCard, currentColor, pendingDrawType) {
       if (!card) return false;
-      if (pendingDrawType) {
-        return card.value === pendingDrawType;
+      if (pendingDrawType && card.value === pendingDrawType) {
+        return true;
       }
       if (!topCard) return true;
       if (card.color === "wild") return true;
@@ -1112,8 +1286,8 @@
 
     function canStackNextCard(prevCard, firstCard, nextCard, pendingDrawType) {
       if (!prevCard || !firstCard || !nextCard) return false;
-      if (pendingDrawType) {
-        return nextCard.value === pendingDrawType;
+      if (pendingDrawType && nextCard.value === pendingDrawType) {
+        return true;
       }
       if (nextCard.value === firstCard.value) return true;
       if (
@@ -1140,7 +1314,7 @@
       const card = myHand[index];
       const pile = roomData.discardPile || [];
       const topCard = pile[pile.length - 1];
-      const pendingDrawType = roomData.pendingDraw > 0 ? roomData.pendingDrawType : null;
+      const pendingDrawType = (roomData.pendingDraw || 0) > 0 ? roomData.pendingDrawType : null;
       if (!card) return;
 
       const pos = selectedIndices.indexOf(index);
@@ -1200,14 +1374,27 @@
 
       const playedCards = indices.map((i) => oldHand[i]);
       const indexSet = new Set(indices);
-      const myHand = oldHand.filter((_, idx) => !indexSet.has(idx));
+      let myHand = oldHand.filter((_, idx) => !indexSet.has(idx));
 
-      const deck = [...(roomData.deck || [])];
-      const discardPile = [...(roomData.discardPile || []), ...playedCards];
+      let deck = [...(roomData.deck || [])];
+      let discardPile = [...(roomData.discardPile || []), ...playedCards];
       let direction = roomData.direction || 1;
       let nextIdx = getNextIndex(currIdx, direction, total, 1);
+
       let pendingDraw = roomData.pendingDraw || 0;
-      let pendingDrawType = roomData.pendingDrawType || null;
+      let pendingDrawType = pendingDraw > 0 ? roomData.pendingDrawType : null;
+
+      const mainCard = playedCards[playedCards.length - 1];
+      const count = playedCards.length;
+
+      if (pendingDraw > 0 && mainCard.value !== pendingDrawType) {
+        const res = drawFromDeck(deck, discardPile, pendingDraw);
+        deck = res.deck;
+        discardPile = res.discardPile;
+        myHand = [...myHand, ...res.drawn];
+        pendingDraw = 0;
+        pendingDrawType = null;
+      }
 
       const isNowOneCard = myHand.length === 1;
       const alreadyDeclared = isNowOneCard ? Boolean(roomData.unoDeclared?.[myId]) : false;
@@ -1231,9 +1418,6 @@
         roomRef.update(updates);
         return;
       }
-
-      const mainCard = playedCards[playedCards.length - 1];
-      const count = playedCards.length;
 
       if (mainCard.value === "+2") {
         pendingDraw = pendingDraw + 2 * count;
@@ -1268,13 +1452,11 @@
       const pile = roomData.discardPile || [];
       const topCard = pile[pile.length - 1];
       const pendingDraw = roomData.pendingDraw || 0;
-      const pendingDrawType = pendingDraw > 0 ? roomData.pendingDrawType : null;
 
-      // +2 / +4 の累積ドローを受ける場合
+      // 累積ドローを受け取る場合：カードを受け取り、連鎖を止めて、そのまま自分のターンを続行
       if (pendingDraw > 0) {
         const res = drawFromDeck(roomData.deck || [], roomData.discardPile || [], pendingDraw);
         const myHand = [...(roomData.hands?.[myId] || []), ...res.drawn];
-        const nextIdx = getNextIndex(roomData.turnIndex, roomData.direction || 1, players.length, 1);
         selectedIndices = [];
 
         roomRef.update({
@@ -1284,13 +1466,11 @@
           [`unoDeclared/${myId}`]: false,
           [`unoDeadline/${myId}`]: null,
           pendingDraw: 0,
-          pendingDrawType: null,
-          turnIndex: nextIdx
+          pendingDrawType: null
         });
         return;
       }
 
-      // 通常ドロー：すでに手札に出せるカードがある場合は引けない
       const currentHand = roomData.hands?.[myId] || [];
       if (hasAnyPlayableCard(currentHand, topCard, roomData.currentColor, null)) {
         return;
@@ -1302,7 +1482,6 @@
       const myHand = [...currentHand, ...res.drawn];
       selectedIndices = [];
 
-      // 1枚引いて出せるカードが出たらそこでストップ（出せるようになる）、まだ出せなければ続けて引ける
       roomRef.update({
         deck: res.deck,
         discardPile: res.discardPile,
@@ -1338,6 +1517,35 @@
         showPanel("lobby");
         renderLobby();
       }
+    };
+
+    window.openDeckLineupModal = function() {
+      const deck = roomData?.deck || [];
+      document.getElementById("deckModalSub").textContent = `現在の山札: ${deck.length}枚（順番は非公開）`;
+      const counts = {};
+      deck.forEach((c) => {
+        const key = `${COLOR_JP[c.color]} ${c.value}`;
+        counts[key] = (counts[key] || 0) + 1;
+      });
+
+      const listEl = document.getElementById("deckLineupList");
+      listEl.innerHTML = "";
+      const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+      if (entries.length === 0) {
+        listEl.innerHTML = `<div style="font-size:12.5px; color:#64748b; padding:8px;">山札にカードはありません</div>`;
+      } else {
+        entries.forEach(([label, cnt]) => {
+          const row = document.createElement("div");
+          row.className = "deck-lineup-item";
+          row.innerHTML = `<span>${label}</span><span>${cnt}枚</span>`;
+          listEl.appendChild(row);
+        });
+      }
+      document.getElementById("deckModal").style.display = "flex";
+    };
+
+    window.closeDeckLineupModal = function() {
+      document.getElementById("deckModal").style.display = "none";
     };
 
     function renderGame() {
@@ -1389,6 +1597,7 @@
 
       const statusEl = document.getElementById("statusText");
       const backBtn = document.getElementById("backToLobbyBtn");
+      const retireBtn = document.getElementById("retireBtn");
 
       if (roomData.status === "finished") {
         statusEl.className = "status-box";
@@ -1397,18 +1606,20 @@
           ? "勝利！手札をすべて出し切りました！"
           : `${winName} さんの勝利です！`;
         backBtn.style.display = "flex";
+        retireBtn.style.display = "none";
         if (!celebratedWinner && typeof confetti === "function") {
           celebratedWinner = true;
           confetti({ particleCount: 120, spread: 70, origin: { y: 0.6 } });
         }
       } else {
         backBtn.style.display = "none";
+        retireBtn.style.display = "flex";
         const dirText = (roomData.direction || 1) === 1 ? "時計回り" : "反時計回り";
         const currName = members[currPid]?.name || "プレイヤー";
         if (pendingDraw > 0) {
           statusEl.className = "status-box stack-alert";
           statusEl.textContent = isMyTurn
-            ? `あなたの番！${pendingDrawType}を累積中（合計 +${pendingDraw}枚）！${pendingDrawType}で重ねるか引いてください`
+            ? `あなたの番！${pendingDrawType}を累積中（合計 +${pendingDraw}枚）！${pendingDrawType}で重ねるか、受け取ってそのまま出してください`
             : `${currName} さんに +${pendingDraw}枚 累積中！（${dirText}・色: ${COLOR_JP[roomData.currentColor]}）`;
         } else {
           statusEl.className = "status-box" + (isMyTurn ? " my-turn-bar" : "");
@@ -1443,6 +1654,15 @@
         drawBtn.disabled = !canDrawNormal;
       }
 
+      const handWrapper = document.getElementById("handGridWrapper");
+      const lockBadge = document.getElementById("lockBadge");
+      if (roomData.status === "playing" && !isMyTurn) {
+        handWrapper.classList.add("locked");
+        lockBadge.textContent = "🔒 相手の番";
+      } else {
+        handWrapper.classList.remove("locked");
+      }
+
       const handGrid = document.getElementById("handGrid");
       handGrid.innerHTML = "";
       const firstSelectedCard = selectedIndices.length > 0 ? myHand[selectedIndices[0]] : null;
@@ -1462,7 +1682,6 @@
 
         const div = document.createElement("div");
         div.className = `card ${card.color} ${canSelect ? "playable" : ""} ${isSelected ? "selected-card" : ""}`;
-        div.style.opacity = isMyTurn && !canSelect ? "0.48" : "1";
         div.innerHTML = `
           ${isSelected ? `<div class="card-order-badge">${selOrder + 1}</div>` : ""}
           <div class="card-top">${COLOR_JP[card.color]}</div>
