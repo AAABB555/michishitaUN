@@ -279,6 +279,11 @@
       border: 2px solid #0284c7;
       color: #0284c7;
     }
+    .status-box.stack-alert {
+      background: #fef2f2;
+      border: 2px solid #ef4444;
+      color: #b91c1c;
+    }
     .players-strip {
       display: flex;
       flex-wrap: wrap;
@@ -581,7 +586,7 @@
       </div>
 
       <div style="font-size:11px; color:#64748b; font-weight:600;">
-        ※同じ数字・記号のカードは複数タップして一気に重ね出しできます
+        ※同じ数字・記号の重ね出しや、同じ色で数字+1（例: 2→3）の連鎖出しができます
       </div>
 
       <div class="hand-grid" id="handGrid"></div>
@@ -740,20 +745,11 @@
       img.onerror = () => { img.src = FALLBACK_AVATAR; };
     }
 
-    // 部屋に誰もいなくなった場合にFirebaseノードを完全削除する
     function cleanupIfEmpty(curr) {
       if (!curr) return null;
       const order = curr.playerOrder || [];
-      if (order.length === 0) {
-        return null;
-      }
+      if (order.length === 0) return null;
       return curr;
-    }
-
-    // 接続が完全に切れた時の自動退出・空部屋削除予約
-    function bindDisconnectCleanup(targetRef) {
-      targetRef.child(`members/${myId}`).onDisconnect().remove();
-      targetRef.child(`playerOrder`).onDisconnect().set(null);
     }
 
     window.joinRoom = function() {
@@ -764,10 +760,7 @@
       wasMyTurnPrev = false;
       selectedIndices = [];
 
-      if (roomRef) {
-        roomRef.child(`members/${myId}`).onDisconnect().cancel();
-        roomRef.off();
-      }
+      if (roomRef) roomRef.off();
       roomRef = db.ref("uno_rooms/" + roomName);
 
       roomRef.transaction((curr) => {
@@ -782,6 +775,8 @@
             deck: [],
             discardPile: [],
             currentColor: "red",
+            pendingDraw: 0,
+            pendingDrawType: null,
             hands: {},
             unoDeclared: {},
             winner: null
@@ -789,7 +784,6 @@
         }
 
         const order = curr.playerOrder || [];
-        // すでに部屋メンバーに入っている本人（リロード復帰など）はそのまま復帰
         if (order.includes(myId)) {
           if (!curr.members) curr.members = {};
           curr.members[myId] = { name: profile.name, icon: profile.icon };
@@ -826,7 +820,6 @@
         }
 
         const order = val.playerOrder || [];
-        // 全員抜けた状態ならFirebaseから部屋データを完全削除
         if (order.length === 0) {
           roomRef.remove();
           roomRef.off();
@@ -926,7 +919,6 @@
     window.leaveRoom = function() {
       if (!roomRef) return;
       const targetRef = roomRef;
-      targetRef.child(`members/${myId}`).onDisconnect().cancel();
       targetRef.off();
       roomRef = null;
       roomData = null;
@@ -934,9 +926,7 @@
       targetRef.transaction((curr) => {
         if (!curr) return null;
         const nextOrder = (curr.playerOrder || []).filter((id) => id !== myId);
-        if (nextOrder.length === 0) {
-          return null; // 誰もいなくなったら部屋ノードごと完全削除
-        }
+        if (nextOrder.length === 0) return null;
         curr.playerOrder = nextOrder;
         if (curr.members) delete curr.members[myId];
         if (curr.hands) delete curr.hands[myId];
@@ -947,21 +937,36 @@
       showPanel("join");
     };
 
-    function createDeck() {
+    // 合計112枚デッキを作成
+    function createDeck112() {
       const cards = [];
       for (const color of COLORS) {
+        // 0は各色2枚（4色×2 = 8枚）
         cards.push({ color, value: "0", label: "0" });
-        const specials = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "SKIP", "REV", "+2"];
+        cards.push({ color, value: "0", label: "0" });
+
+        // 1〜9は各色2枚ずつ（4色×9×2 = 72枚）
+        for (let n = 1; n <= 9; n++) {
+          const s = String(n);
+          cards.push({ color, value: s, label: s });
+          cards.push({ color, value: s, label: s });
+        }
+
+        // SKIP, REV, +2 は各色2枚ずつ（4色×3×2 = 24枚）
+        const specials = ["SKIP", "REV", "+2"];
         for (const v of specials) {
           const label = v === "SKIP" ? "⊘" : v === "REV" ? "⇄" : v;
           cards.push({ color, value: v, label });
           cards.push({ color, value: v, label });
         }
       }
+
+      // WILD, +4 は各4枚ずつ（4×2 = 8枚） -> 合計 8 + 72 + 24 + 8 = 112枚
       for (let i = 0; i < 4; i++) {
         cards.push({ color: "wild", value: "WILD", label: "W" });
         cards.push({ color: "wild", value: "+4", label: "+4" });
       }
+
       return shuffleArray(cards);
     }
 
@@ -979,7 +984,7 @@
       const players = roomData.playerOrder || [];
       if (players.length < 2) return;
 
-      const deck = createDeck();
+      const deck = createDeck112();
       const hands = {};
       const unoDeclared = {};
       for (const pid of players) {
@@ -1004,6 +1009,8 @@
         deck,
         discardPile: [firstCard],
         currentColor: firstCard.color,
+        pendingDraw: 0,
+        pendingDrawType: null,
         hands,
         unoDeclared,
         winner: null
@@ -1032,11 +1039,40 @@
       return { drawn, deck: d, discardPile: p };
     }
 
-    function canPlayFirstCard(card, topCard, currentColor) {
+    function isNumberCard(card) {
+      return card && /^[0-9]$/.test(card.value);
+    }
+
+    function canPlayFirstCard(card, topCard, currentColor, pendingDrawType) {
+      if (!card) return false;
+      // ドロー蓄積中の場合、同じドローカード（+2または+4）のみ重ねてパス可能
+      if (pendingDrawType) {
+        return card.value === pendingDrawType;
+      }
       if (!topCard) return true;
       if (card.color === "wild") return true;
       if (card.color === currentColor) return true;
       if (card.value === topCard.value) return true;
+      return false;
+    }
+
+    // 2枚目以降を重ねられる条件：
+    // 1) 1枚目と同じ数字・記号（色違いOK）
+    // 2) 直前に選んだカードと同じ色で、数字が+1（例: 2 -> 3）
+    function canStackNextCard(prevCard, firstCard, nextCard, pendingDrawType) {
+      if (!prevCard || !firstCard || !nextCard) return false;
+      if (pendingDrawType) {
+        return nextCard.value === pendingDrawType;
+      }
+      if (nextCard.value === firstCard.value) return true;
+      if (
+        isNumberCard(prevCard) &&
+        isNumberCard(nextCard) &&
+        prevCard.color === nextCard.color &&
+        Number(nextCard.value) === Number(prevCard.value) + 1
+      ) {
+        return true;
+      }
       return false;
     }
 
@@ -1049,6 +1085,7 @@
       const card = myHand[index];
       const pile = roomData.discardPile || [];
       const topCard = pile[pile.length - 1];
+      const pendingDrawType = roomData.pendingDraw > 0 ? roomData.pendingDrawType : null;
       if (!card) return;
 
       const pos = selectedIndices.indexOf(index);
@@ -1059,13 +1096,14 @@
       }
 
       if (selectedIndices.length === 0) {
-        if (!canPlayFirstCard(card, topCard, roomData.currentColor)) return;
+        if (!canPlayFirstCard(card, topCard, roomData.currentColor, pendingDrawType)) return;
         selectedIndices.push(index);
       } else {
         const firstCard = myHand[selectedIndices[0]];
-        if (firstCard && card.value === firstCard.value) {
+        const prevCard = myHand[selectedIndices[selectedIndices.length - 1]];
+        if (canStackNextCard(prevCard, firstCard, card, pendingDrawType)) {
           selectedIndices.push(index);
-        } else if (canPlayFirstCard(card, topCard, roomData.currentColor)) {
+        } else if (canPlayFirstCard(card, topCard, roomData.currentColor, pendingDrawType)) {
           selectedIndices = [index];
         }
       }
@@ -1113,6 +1151,8 @@
       let discardPile = [...(roomData.discardPile || []), ...playedCards];
       let direction = roomData.direction || 1;
       let nextIdx = getNextIndex(currIdx, direction, total, 1);
+      let pendingDraw = roomData.pendingDraw || 0;
+      let pendingDrawType = roomData.pendingDrawType || null;
 
       const updates = {
         [`hands/${myId}`]: myHand,
@@ -1135,6 +1175,8 @@
       if (myHand.length === 0) {
         updates.status = "finished";
         updates.winner = myId;
+        updates.pendingDraw = 0;
+        updates.pendingDrawType = null;
         selectedIndices = [];
         hasDrawnThisTurn = false;
         roomRef.update(updates);
@@ -1144,7 +1186,13 @@
       const mainCard = playedCards[playedCards.length - 1];
       const count = playedCards.length;
 
-      if (mainCard.value === "REV") {
+      if (mainCard.value === "+2") {
+        pendingDraw += 2 * count;
+        pendingDrawType = "+2";
+      } else if (mainCard.value === "+4") {
+        pendingDraw += 4 * count;
+        pendingDrawType = "+4";
+      } else if (mainCard.value === "REV") {
         if (total === 2) {
           nextIdx = getNextIndex(currIdx, direction, total, 1 + count);
         } else {
@@ -1153,26 +1201,12 @@
         }
       } else if (mainCard.value === "SKIP") {
         nextIdx = getNextIndex(currIdx, direction, total, 1 + count);
-      } else if (mainCard.value === "+2") {
-        const targetId = players[nextIdx];
-        const res = drawFromDeck(deck, discardPile, 2 * count);
-        const targetHand = [...(roomData.hands?.[targetId] || []), ...res.drawn];
-        updates.deck = res.deck;
-        updates.discardPile = res.discardPile;
-        updates[`hands/${targetId}`] = targetHand;
-        nextIdx = getNextIndex(currIdx, direction, total, 2);
-      } else if (mainCard.value === "+4") {
-        const targetId = players[nextIdx];
-        const res = drawFromDeck(deck, discardPile, 4 * count);
-        const targetHand = [...(roomData.hands?.[targetId] || []), ...res.drawn];
-        updates.deck = res.deck;
-        updates.discardPile = res.discardPile;
-        updates[`hands/${targetId}`] = targetHand;
-        nextIdx = getNextIndex(currIdx, direction, total, 2);
       }
 
       updates.direction = direction;
       updates.turnIndex = nextIdx;
+      updates.pendingDraw = pendingDraw;
+      updates.pendingDrawType = pendingDrawType;
       selectedIndices = [];
       hasDrawnThisTurn = false;
       roomRef.update(updates);
@@ -1181,7 +1215,29 @@
     window.handleDrawAction = function() {
       if (!roomData || roomData.status !== "playing") return;
       const players = roomData.playerOrder || [];
-      if (players[roomData.turnIndex] !== myId || hasDrawnThisTurn) return;
+      if (players[roomData.turnIndex] !== myId) return;
+
+      // ドロー蓄積がある場合は累積枚数をまとめて引いてターン終了
+      if ((roomData.pendingDraw || 0) > 0) {
+        const res = drawFromDeck(roomData.deck || [], roomData.discardPile || [], roomData.pendingDraw);
+        const myHand = [...(roomData.hands?.[myId] || []), ...res.drawn];
+        const nextIdx = getNextIndex(roomData.turnIndex, roomData.direction || 1, players.length, 1);
+        selectedIndices = [];
+        hasDrawnThisTurn = false;
+
+        roomRef.update({
+          deck: res.deck,
+          discardPile: res.discardPile,
+          [`hands/${myId}`]: myHand,
+          [`unoDeclared/${myId}`]: false,
+          pendingDraw: 0,
+          pendingDrawType: null,
+          turnIndex: nextIdx
+        });
+        return;
+      }
+
+      if (hasDrawnThisTurn) return;
 
       const res = drawFromDeck(roomData.deck || [], roomData.discardPile || [], 1);
       if (res.drawn.length === 0) return;
@@ -1220,7 +1276,7 @@
     window.backToLobby = function() {
       if (!roomRef || !roomData) return;
       if (roomData.leaderId === myId) {
-        roomRef.update({ status: "waiting", winner: null });
+        roomRef.update({ status: "waiting", winner: null, pendingDraw: 0, pendingDrawType: null });
       } else {
         showPanel("lobby");
         renderLobby();
@@ -1234,6 +1290,8 @@
       const topCard = pile[pile.length - 1];
       const currPid = players[roomData.turnIndex];
       const isMyTurn = roomData.status === "playing" && currPid === myId;
+      const pendingDraw = roomData.pendingDraw || 0;
+      const pendingDrawType = pendingDraw > 0 ? roomData.pendingDrawType : null;
 
       if (isMyTurn && !wasMyTurnPrev) {
         triggerTurnSplash();
@@ -1291,10 +1349,17 @@
         backBtn.style.display = "none";
         const dirText = (roomData.direction || 1) === 1 ? "時計回り" : "反時計回り";
         const currName = members[currPid]?.name || "プレイヤー";
-        statusEl.className = "status-box" + (isMyTurn ? " my-turn-bar" : "");
-        statusEl.textContent = isMyTurn
-          ? `あなたの番です（${dirText}・色: ${COLOR_JP[roomData.currentColor]}）`
-          : `${currName} さんの番です（${dirText}・色: ${COLOR_JP[roomData.currentColor]}）`;
+        if (pendingDraw > 0) {
+          statusEl.className = "status-box stack-alert";
+          statusEl.textContent = isMyTurn
+            ? `あなたの番！${pendingDrawType}を累積中（合計 +${pendingDraw}枚）！${pendingDrawType}で重ねるか引いてください`
+            : `${currName} さんに +${pendingDraw}枚 累積中！（${dirText}・色: ${COLOR_JP[roomData.currentColor]}）`;
+        } else {
+          statusEl.className = "status-box" + (isMyTurn ? " my-turn-bar" : "");
+          statusEl.textContent = isMyTurn
+            ? `あなたの番です（${dirText}・色: ${COLOR_JP[roomData.currentColor]}）`
+            : `${currName} さんの番です（${dirText}・色: ${COLOR_JP[roomData.currentColor]}）`;
+        }
       }
 
       const myHand = roomData.hands?.[myId] || [];
@@ -1311,20 +1376,32 @@
       const unoBtn = document.getElementById("unoBtn");
       unoBtn.className = "btn-small btn-uno" + (myHand.length <= 2 && !roomData.unoDeclared?.[myId] ? " active-uno" : "");
 
-      document.getElementById("drawBtn").disabled = !isMyTurn || hasDrawnThisTurn;
-      document.getElementById("passBtn").style.display = isMyTurn && hasDrawnThisTurn ? "inline-flex" : "none";
+      const drawBtn = document.getElementById("drawBtn");
+      if (pendingDraw > 0) {
+        drawBtn.textContent = `+${pendingDraw}枚引く`;
+        drawBtn.disabled = !isMyTurn;
+      } else {
+        drawBtn.textContent = "1枚引く";
+        drawBtn.disabled = !isMyTurn || hasDrawnThisTurn;
+      }
+
+      document.getElementById("passBtn").style.display = isMyTurn && hasDrawnThisTurn && pendingDraw === 0 ? "inline-flex" : "none";
 
       const handGrid = document.getElementById("handGrid");
       handGrid.innerHTML = "";
       const firstSelectedCard = selectedIndices.length > 0 ? myHand[selectedIndices[0]] : null;
+      const prevSelectedCard = selectedIndices.length > 0 ? myHand[selectedIndices[selectedIndices.length - 1]] : null;
 
       myHand.forEach((card, idx) => {
         const selOrder = selectedIndices.indexOf(idx);
         const isSelected = selOrder !== -1;
         const canSelect = isMyTurn && (
           isSelected ||
-          (selectedIndices.length === 0 && canPlayFirstCard(card, topCard, roomData.currentColor)) ||
-          (selectedIndices.length > 0 && (card.value === firstSelectedCard.value || canPlayFirstCard(card, topCard, roomData.currentColor)))
+          (selectedIndices.length === 0 && canPlayFirstCard(card, topCard, roomData.currentColor, pendingDrawType)) ||
+          (selectedIndices.length > 0 && (
+            canStackNextCard(prevSelectedCard, firstSelectedCard, card, pendingDrawType) ||
+            canPlayFirstCard(card, topCard, roomData.currentColor, pendingDrawType)
+          ))
         );
 
         const div = document.createElement("div");
