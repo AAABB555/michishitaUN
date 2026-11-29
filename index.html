@@ -1453,7 +1453,6 @@
       const topCard = pile[pile.length - 1];
       const pendingDraw = roomData.pendingDraw || 0;
 
-      // 累積ドローを受け取る場合：カードを受け取り、連鎖を止めて、そのまま自分のターンを続行
       if (pendingDraw > 0) {
         const res = drawFromDeck(roomData.deck || [], roomData.discardPile || [], pendingDraw);
         const myHand = [...(roomData.hands?.[myId] || []), ...res.drawn];
@@ -1682,6 +1681,7 @@
 
         const div = document.createElement("div");
         div.className = `card ${card.color} ${canSelect ? "playable" : ""} ${isSelected ? "selected-card" : ""}`;
+        div.style.opacity = isMyTurn && !canSelect ? "0.48" : "1";
         div.innerHTML = `
           ${isSelected ? `<div class="card-order-badge">${selOrder + 1}</div>` : ""}
           <div class="card-top">${COLOR_JP[card.color]}</div>
